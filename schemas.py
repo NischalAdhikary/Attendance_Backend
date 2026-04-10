@@ -46,3 +46,23 @@ class MessageResponse(BaseModel):
     success: bool
     message: str
     data: Optional[Any] = None
+    
+    
+class AttendanceSummaryResponse(BaseModel):
+    present: int
+    absent: int
+    late: int
+    total: int
+class StudentAttendanceSummaryData(BaseModel):
+    student_id: int
+    full_name: str
+    roll_no: int
+    present: int
+    absent: int
+    late: int
+    total: int
+
+class AttendanceSummaryMessageResponse(BaseModel):
+    success: bool
+    message: str
+    data: AttendanceSummaryData

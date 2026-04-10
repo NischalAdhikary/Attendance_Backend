@@ -3,10 +3,49 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from db import get_db
-from models import Student, Section, Class
+from sqlalchemy import func
+from models import Student, Section, Class, Attendance
 from schemas import StudentCreate, StudentUpdate, MessageResponse
 
 router = APIRouter(prefix="/students", tags=["Students"])
+
+@router.get("/section/{section_id}", response_model=MessageResponse)
+def get_students_by_section(section_id: int, db: Session = Depends(get_db)):
+    try:
+        records = (
+            db.query(Student, Section, Class)
+            .join(Section, Student.section_id == Section.id)
+            .join(Class, Section.class_id == Class.id)
+            .filter(Student.section_id == section_id)
+            .order_by(Student.roll_no)
+            .all()
+        )
+
+        data = [
+            {
+                "id": student.id,
+                "full_name": student.full_name,
+                "roll_no": student.roll_no,
+                "section_id": section.id,
+                "section_name": section.name,
+                "class_id": class_obj.id,
+                "class_name": class_obj.name,
+                "created_at": student.created_at.isoformat() if student.created_at else None,
+            }
+            for student, section, class_obj in records
+        ]
+
+        return {
+            "success": True,
+            "message": "Students fetched successfully" if data else "No students found",
+            "data": data
+        }
+
+    except Exception:
+        raise HTTPException(
+            status_code=500,
+            detail="Something went wrong while fetching students"
+        )
 
 
 @router.get("/", response_model=MessageResponse)
@@ -219,40 +258,41 @@ def delete_student(student_id: int, db: Session = Depends(get_db)):
             status_code=500,
             detail="Something went wrong while deleting student"
         )
+from sqlalchemy import func
 
-# Fixed: Removed the leading spaces and aligned the decorator with the function
-@router.get("/section/{section_id}", response_model=MessageResponse)
-def get_students_by_section(section_id: int, db: Session = Depends(get_db)):
-    try:
-        # Fetch only students belonging to the specific section
-        records = (
-            db.query(Student)
-            .filter(Student.section_id == section_id)
-            .order_by(Student.roll_no)
-            .all()
-        )
+@router.get("/{student_id}/attendance-summary")
+def get_student_attendance_summary(student_id: int, db: Session = Depends(get_db)):
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
 
-        # Map the database objects to a clean dictionary list
-        data = [
-            {
-                "id": s.id,
-                "full_name": s.full_name,
-                "roll_no": s.roll_no,
-                "section_id": s.section_id,
-                "created_at": s.created_at.isoformat() if s.created_at else None,
-            }
-            for s in records
-        ]
+    # Get counts grouped by status
+    results = db.query(
+        Attendance.status, 
+        func.count(Attendance.id)
+    ).filter(Attendance.student_id == student_id).group_by(Attendance.status).all()
 
-        return {
-            "success": True,
-            "message": f"Fetched {len(data)} students" if data else "No students found in this section",
-            "data": data
-        }
+    summary = {
+        "full_name": student.full_name,
+        "roll_no": student.roll_no,
+        "present": 0,
+        "absent": 0,
+        "late": 0,
+        "total": 0
+    }
 
-    except Exception as e:      
-        print(f"Error: {e}") 
-        raise HTTPException(
-            status_code=500,
-            detail="Something went wrong while fetching students for this section"
-        )
+    for status_code, count in results:
+        summary["total"] += count
+        
+        # Match the single letter codes from your AttendanceCreate model
+        if status_code == "P":
+            summary["present"] = count
+        elif status_code == "A":
+            summary["absent"] = count
+        elif status_code == "L":
+            summary["late"] = count
+
+    return {
+        "success": True,
+        "data": summary
+    }
